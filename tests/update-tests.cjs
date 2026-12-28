@@ -232,6 +232,7 @@ module.exports = (test) => {
           spawned.push({ cmd, args, opts });
           assert(!fs.existsSync(path.join(args[2], "ready")), "重试时清掉了上一次的报到");
           const child = Object.assign(new EventEmitter(), { unref() {}, kill() {} });
+          if (mode === "die") fs.writeSync(opts.stdio[1], "错误： 证书过期了\n"); // 更新器的输出进 update.log
           process.nextTick(() => {
             child.emit("spawn");
             if (mode !== "die") fs.writeFileSync(path.join(args[2], "ready"), ""); // 像 install.cjs update 那样报到
@@ -287,7 +288,7 @@ module.exports = (test) => {
       for (mode of ["die", "flake"]) {
         r = await u.install(undefined);
         assert.deepEqual([r.accepted, r.completed], [true, false]);
-        assert.match(r.state.message, /更新器没有起来（1）/, `${mode}：原因交给 T3 的“没装成”提示`);
+        assert.match(r.state.message, mode === "die" ? /更新器没有起来（证书过期了）/ : /更新器没有起来（1）/, `${mode}：原因交给 T3 的“没装成”提示，更新器说了就用它说的`);
         assert.equal(u.state().errorContext, "install", "T3 的按钮显示“安装失败，点一下重试”");
         assert.equal(u.state().message, null);
         assert.equal(quits, 0, `更新器起不来时 app 不退出（${mode}）`);
@@ -423,6 +424,11 @@ module.exports = (test) => {
       assert(!fs.existsSync(file));
       fs.writeFileSync(file, "{");
       assert.equal(updateMain.takeResult(home).ok, false);
+      // 更新前有辅助功能授权、现在没有才算丢了；以前就没有的不用查，也不提示
+      for (const [before, now, lost] of [[true, false, true], [true, true, undefined], [false, false, undefined]]) {
+        fs.writeFileSync(file, JSON.stringify({ ok: true, version: "0.5.0", accessibility: before }));
+        assert.equal(updateMain.takeResult(home, () => now).accessibilityLost, lost, `${before} → ${now}`);
+      }
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
     }
@@ -468,6 +474,11 @@ module.exports = (test) => {
     await api.bootHostUpdate();
     assert.deepEqual(toasts.map((t) => ({ ...t })), [{ type: "success", title: "已更新到 T3 Code Extensions 0.5.0" }], "上次更新的结果只说一句，不带细节");
     assert.equal(typeof push, "function", "跟着主进程推的状态");
+    lastResult = { ok: true, version: "0.5.0", accessibilityLost: true };
+    await api.bootHostUpdate();
+    const lost = toasts.pop();
+    assert.match(lost.description, /辅助功能.*删掉.*重新添加/, "辅助功能授权丢了要说怎么加回来");
+    assert.equal(lost.timeout, 0, "留到用户自己关");
 
     push({ status: "available", availableVersion: "0.5.0", errorContext: null, t3x: { official: "0.1.13" } });
     assert.equal(line().text, "T3 Code Extensions 0.4.0 · 有新版 0.5.0，需下载 T3 Code 0.1.13[按钮]", "说清这次要不要下官方包");
@@ -493,6 +504,45 @@ module.exports = (test) => {
     lastResult = { ok: false, error: "官方安装包不是 T3 Code 0.1.13" };
     await api.bootHostUpdate();
     assert.deepEqual({ ...toasts.at(-1) }, { type: "error", title: "T3 Code Extensions 没有更新成功", description: "官方安装包不是 T3 Code 0.1.13" });
+  });
+
+  macTest("签名：默认用临时签名；用证书签的，更新时按指纹沿用同一张；读不出或证书用不了时报错，不换成临时签名", () => {
+    const { sign, signerOf } = require("../install.cjs");
+    const dir = tmp("t3x-sign-");
+    const savedPath = process.env.PATH;
+    try {
+      const app = path.join(dir, "a.app");
+      fs.mkdirSync(path.join(app, "Contents", "MacOS"), { recursive: true });
+      fs.copyFileSync("/usr/bin/true", path.join(app, "Contents", "MacOS", "a"));
+      fs.writeFileSync(path.join(app, "Contents", "Info.plist"), '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>t3x.test</string><key>CFBundleExecutable</key><string>a</string></dict></plist>');
+      sign(app, null);
+      assert.equal(signerOf(app), null, "真的 codesign 签的临时签名");
+      // 有证书的情形用假的 codesign：测试不碰用户的钥匙串
+      const log = path.join(dir, "log");
+      const fake = (body) => fs.writeFileSync(path.join(dir, "codesign"), `#!/bin/sh\necho "$*" >> "${log}"\n${body}\n`, { mode: 0o755 });
+      process.env.PATH = `${dir}:${savedPath}`;
+      fake(`[ "$1" = -d ] || exit 0
+printf 'Authority=My Cert (A)\nAuthority=Some Root\n' >&2
+out="\${3#--extract-certificates=}"
+printf leaf > "$out"0
+printf root > "$out"1`);
+      const id = crypto.createHash("sha1").update("leaf").digest("hex");
+      const signer = signerOf(app);
+      assert.deepEqual(signer, { name: "My Cert (A)", id }, "签名用的那张，不是它的上级");
+      sign(app, signer);
+      assert.match(fs.readFileSync(log, "utf8"), new RegExp(`--force --deep --timestamp=none --sign ${id} .*a\\.app\n--verify --deep --strict `), "按指纹签：同名的另一张不算");
+      fake("exit 0");
+      assert.throws(() => signerOf(app), /读不出 .*a\.app 的签名/, "没说是临时签名，就不当成临时签名");
+      fake("echo 'Signature=adhoc' >&2; exit 1");
+      assert.throws(() => signerOf(app), /读不出/);
+      fake("exec sleep 5");
+      assert.throws(() => sign(app, signer, 200), /0\.2 秒没签完/, "没人点允许时不会一直等");
+      fake('echo "$6: replacing existing signature" >&2; echo "$5: no identity found" >&2; exit 1');
+      assert.throws(() => sign(app, signer), (e) => e.message.startsWith(`用证书“My Cert (A)”签名失败：${id}: no identity found。`));
+    } finally {
+      process.env.PATH = savedPath;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   macTest("自动更新：官方安装包不对时，连缓存里的那份一起删掉，下次重新下", () => {

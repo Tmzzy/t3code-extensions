@@ -43,6 +43,25 @@ node install.cjs uninstall           # 先退出应用
 
 **从 T3 Code Enhancer 切换**：退出 Enhancer 后在旧仓库运行 `node macos.cjs uninstall`（会话在 `~/.t3`，不受影响），再在这里 `node install.cjs install`。两者可以并存，只是共用数据时同一时间只能开一个。
 
+### 更新后保留系统授权（macOS）
+
+默认用临时签名，每次安装、更新签名都会变，macOS 认不出是同一个应用：之前给的辅助功能授权会失效，系统设置里那一项却还在、还开着。更新后发现授权丢了时，应用会提示；这时到 系统设置 → 隐私与安全性 → 辅助功能（macOS 27 起叫“设备控制和数据访问”），删掉列表里的 T3 Code Extensions，再把 `~/Applications/T3 Code Extensions.app` 加回来。
+
+不想每次重新授权，可以用自己钥匙串里的代码签名证书：
+
+1. 打开“钥匙串访问”，菜单里选 钥匙串访问 → 证书助理 → 创建证书：名称填 `T3X Signing`（可以换成别的，下面跟着改），身份类型选“自签名根证书”，证书类型选“代码签名”，勾上“让我覆盖这些默认值”，把有效期从 365 天改长，比如 3650 天。建议单独建一张只给它用，不要拿现成的 Apple 开发者证书。
+2. 退出应用，用这张证书重装（原来用 `--isolated` 的照样加上；卸载不删数据）：
+
+   ```sh
+   node install.cjs uninstall
+   T3X_SIGN_IDENTITY="T3X Signing" node install.cjs install
+   ```
+
+   macOS 会问要不要让 codesign 使用这张证书的私钥。点“始终允许”以后更新就不再问，但本机的其他程序也能通过 codesign 用这张证书签名；点“允许”只管一次，一次安装里会问很多遍，更新时应用退出后还会接着问，30 秒内没点完就不装，重新打开原来的版本（从别的机器远程更新时，这台没人点就装不上）。
+3. 按上面的办法重新授权一次。
+
+之后在应用里更新会沿用这张证书，不用再设。`node install.cjs status` 会显示现在用的是哪种签名。更新认的是这一张证书，同名的另一张不算；它过期、被删掉，或者 1 分钟内没有人允许使用私钥时，这次更新不会装，还是原来的版本。要换证书或者换回临时签名，卸载后重装（换回时不加 `T3X_SIGN_IDENTITY`）。证书的私钥要保管好：拿到它的人可以签出一个 macOS 认作 T3 Code Extensions 的应用，用上你给的授权。
+
 ## Windows
 
 只支持 x64。需要官方 T3 Code (Beta) 0.1.18 装在官方安装程序的默认位置 `%LOCALAPPDATA%\Programs\t3code`（装在别处时把那个目录作为 `install` 的最后一个参数）。在 PowerShell 里：

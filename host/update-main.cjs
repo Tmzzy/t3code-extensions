@@ -343,7 +343,7 @@ const t3xUpdateMain = (() => {
     return { tag, sha: r.sha, owner: r.owner, repo: r.repo, version, t3Version: pkg.t3Version };
   }
 
-  /** 起更新器（install.cjs update），等它写出 ready（参数校验完、自己的代码加载完）再退出 app：它起不来时用户还在 app 里。 */
+  /** 起更新器（install.cjs update），等它写出 ready（参数校验完、自己的代码加载完）再退出 app：它起不来时用户还在 app 里。用证书签名的，它会先试签，可能要等用户允许使用钥匙串（最多 1 分钟）。 */
   async function launch({ work, args }, deps) {
     const logFile = path.join(cacheDir(deps.home, deps.platform), "update.log");
     fs.rmSync(path.join(work, "ready"), { force: true }); // 重试时上一次的更新器留下的报到不算
@@ -365,9 +365,9 @@ const t3xUpdateMain = (() => {
     // 报到以后它只剩等 app 退出这一件事，不会自己退出：报到前后退出了都算没起来
     const alive = () => {
       if (spawnError) fail(`更新器没有起来：${spawnError.message}`);
-      if (exited !== null) fail(`更新器没有起来（${exited}），详见 ${logFile}`);
+      if (exited !== null) fail(`更新器没有起来（${/^错误： ?(.+)$/m.exec(fs.readFileSync(logFile, "utf8"))?.[1] ?? exited}），详见 ${logFile}`);
     };
-    for (const end = Date.now() + (deps.readyTimeout ?? 20_000); (alive(), !fs.existsSync(path.join(work, "ready"))); await sleep(100)) {
+    for (const end = Date.now() + (deps.readyTimeout ?? 90_000); (alive(), !fs.existsSync(path.join(work, "ready"))); await sleep(100)) {
       if (Date.now() > end) {
         child.kill();
         fail(`更新器没有响应，详见 ${logFile}`);
@@ -650,8 +650,8 @@ const t3xUpdateMain = (() => {
     };
   }
 
-  /** 上次更新的结果（更新器写的），读一次就删；没有返回 null。 */
-  function takeResult(home) {
+  /** 上次更新的结果（更新器写的），读一次就删；没有返回 null。trusted 查现在有没有辅助功能授权：更新前有、现在没有时标上 accessibilityLost。 */
+  function takeResult(home, trusted) {
     const file = path.join(cacheDir(home, process.platform), "update-result.json");
     let text;
     try {
@@ -661,11 +661,13 @@ const t3xUpdateMain = (() => {
       throw error;
     }
     fs.rmSync(file, { force: true });
+    let result;
     try {
-      return JSON.parse(text);
+      result = JSON.parse(text);
     } catch {
       return { ok: false, error: "更新结果文件损坏" };
     }
+    return result?.accessibility && !trusted() ? { ...result, accessibilityLost: true } : result;
   }
 
   /** Windows 官方版在哪：安装时记在安装标记里（lib/install-win.cjs），旧的标记没有时是官方安装程序的默认位置。 */
@@ -746,7 +748,7 @@ const t3xUpdateMain = (() => {
       wc.send = (channel, ...args) => (channel === CH.state ? original(channel, updater.state()) : original(channel, ...args));
     });
     electron.app.whenReady().then(() => setTimeout(() => void updater.check(), 10_000));
-    electron.ipcMain.handle("t3x:update:result", guard(() => takeResult(home)));
+    electron.ipcMain.handle("t3x:update:result", guard(() => takeResult(home, () => electron.systemPreferences.isTrustedAccessibilityClient(false))));
   }
 
   return { cacheDir, officialFile, officialVersionAsar, prepare, createUpdater, remoteUpdates, takeResult, install, remoteReady, remote: remoteFor, EFFECT_KEYS, ENV_DISABLED };

@@ -79,7 +79,18 @@ async function bootHostUpdate() {
     await new Promise((resolve) => setTimeout(resolve, 3000)); // T3 的 toast 容器挂载前加的提示会丢
     showToast(
       r.ok
-        ? { type: "success", title: L(`已更新到 T3 Code Extensions ${r.version}`, `Updated to T3 Code Extensions ${r.version}`) }
+        ? {
+            type: "success",
+            title: L(`已更新到 T3 Code Extensions ${r.version}`, `Updated to T3 Code Extensions ${r.version}`),
+            // 要照着去系统设置里操作，留到用户自己关
+            ...(r.accessibilityLost && {
+              timeout: 0,
+              description: L(
+                "辅助功能授权没有跟过来。要让 agent 继续操作其他应用：打开 系统设置 → 隐私与安全性 → 辅助功能（macOS 27 起叫“设备控制和数据访问”），删掉列表里的 T3 Code Extensions，再重新添加它。",
+                "The Accessibility permission didn’t carry over. To let agents keep controlling other apps, open System Settings → Privacy & Security → Accessibility (Device Control and Data Access from macOS 27), remove T3 Code Extensions from the list, and add it again.",
+              ),
+            }),
+          }
         : { type: "error", title: L("T3 Code Extensions 没有更新成功", "T3 Code Extensions wasn’t updated"), description: r.error },
     );
   } catch (error) {

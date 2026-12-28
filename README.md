@@ -84,6 +84,8 @@ Linux（x64、arm64）上命令也一样，没装官方 deb 时把官方 `.deb` 
 
 第一次在应用里访问局域网（比如终端或 agent 去 SSH 另一台电脑）时，macOS 会询问是否允许"查找本地网络上的设备"，请点允许。点了不允许的话，到 系统设置 → 隐私与安全性 → 本地网络 里打开 T3 Code Extensions。
 
+让 agent 操作别的应用要用 macOS 的辅助功能授权，更新宿主后默认要重新授权一次：到 系统设置 → 隐私与安全性 → 辅助功能（macOS 27 起叫“设备控制和数据访问”），删掉列表里的 T3 Code Extensions，再重新添加。想一直沿用，见[更新后保留系统授权](docs/install.md#更新后保留系统授权macos)。
+
 ## 文档导航
 
 - **[安装与更新](docs/install.md)**：让 agent 安装的提示词、安装过程、在 app 里更新、卸载、从旧版或 T3 Code Enhancer 切换

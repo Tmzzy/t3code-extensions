@@ -84,6 +84,8 @@ On Linux (x64, arm64) the commands are the same; without the official deb instal
 
 The first time the app reaches your local network (for example, a terminal or an agent SSHing into another computer), macOS asks whether to allow it to find devices on your local network. Choose Allow. If you chose Don't Allow, turn on T3 Code Extensions in System Settings → Privacy & Security → Local Network.
 
+Letting an agent control other apps needs the macOS Accessibility permission, and by default you have to grant it again after each host update: in System Settings → Privacy & Security → Accessibility (Device Control and Data Access from macOS 27), remove T3 Code Extensions from the list, then add it again. To keep the permission, see [Keeping system permissions after an update](docs/install.en.md#keeping-system-permissions-after-an-update-macos).
+
 ## Docs
 
 - **[Install and update](docs/install.en.md)**: a prompt for installing with an agent, what installation does, updating in the app, uninstalling, switching from older versions or T3 Code Enhancer

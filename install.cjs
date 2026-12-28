@@ -3,7 +3,7 @@
 // macOS：把官方 T3 Code（版本见 lib/patch.cjs 的 T3_VERSION）复制一份到 ~/Applications，打上扩展宿主补丁，本机重新签名。官方版不动。
 // Windows x64 见 lib/install-win.cjs，Linux（x64、arm64）见 lib/linux.cjs（命令行同一套，在这里分派）。
 const assert = require("node:assert/strict");
-const { execFileSync } = require("node:child_process");
+const { execFileSync, spawnSync } = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -114,6 +114,47 @@ function verifyOfficial(app) {
   }
 }
 
+/** app 是用哪张证书签的：{ name, id }（id 是证书的 SHA-1，codesign 按它只认这一张，不会拿到同名的），临时签名返回 null。认不出时报错，不当成临时签名。 */
+function signerOf(app) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "t3x-signer-"));
+  try {
+    const r = spawnSync("codesign", ["-d", "--verbose=2", `--extract-certificates=${path.join(dir, "cert")}`, app], { encoding: "utf8", timeout: 30_000 });
+    if (r.status === 0 && /^Signature=adhoc$/m.test(r.stderr)) return null;
+    const name = r.status === 0 && /^Authority=(.+)$/m.exec(r.stderr)?.[1];
+    assert(name, `读不出 ${app} 的签名：${r.error?.message ?? r.stderr.trim()}`);
+    return { name, id: crypto.createHash("sha1").update(fs.readFileSync(path.join(dir, "cert0"))).digest("hex") }; // cert0 是签名用的那张，后面是它的上级
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * 本机重新签名。signer 是钥匙串里的代码签名证书（见 signerOf），null 用临时签名：临时签名每次都变，辅助功能这类授权更新后就对不上了，证书签的不变。
+ * 证书用不了时直接报错，不悄悄换成临时签名（那样授权会丢）。
+ */
+function sign(app, signer, timeout = 60_000) {
+  try {
+    // 用证书时要有时限：钥匙串锁着、或者要用户点允许时会一直等
+    execFileSync("codesign", ["--force", "--deep", "--timestamp=none", "--sign", signer?.id ?? "-", app], { stdio: "pipe", timeout: signer ? timeout : undefined });
+  } catch (error) {
+    if (!signer) throw error;
+    const detail = String(error.stderr ?? "").split("\n").filter((line) => line && !line.endsWith(": replacing existing signature")).join("；");
+    const reason = error.code === "ETIMEDOUT" ? `${timeout / 1000} 秒没签完，可能钥匙串锁着，或者在等你允许使用私钥` : detail || error.message;
+    throw new Error(`用证书“${signer.name}”签名失败：${reason}。证书要在钥匙串里而且没过期；想换证书或换回临时签名，先卸载再安装，见 docs/install.md`);
+  }
+  execFileSync("codesign", ["--verify", "--deep", "--strict", app], { stdio: "pipe" });
+}
+
+/** 起本进程的 app 现在有没有辅助功能授权（只查，不弹框）：系统把子进程算在起它的 app 头上。 */
+function accessibilityTrusted() {
+  try {
+    return execFileSync("osascript", ["-l", "JavaScript", "-e", 'ObjC.import("ApplicationServices"); $.AXIsProcessTrusted()'], { encoding: "utf8", timeout: 5000 }).trim() === "true";
+  } catch (error) {
+    console.error("没能查辅助功能授权：", error.message); // 只影响更新后提不提示
+    return false;
+  }
+}
+
 function status() {
   if (!fs.existsSync(INSTALL_DIR)) return console.log("尚未安装。");
   assert(isOurs(), `安装位置被其他应用占用：${INSTALL_DIR}`);
@@ -127,17 +168,20 @@ function status() {
   }
   console.log(`${APP_NAME}（T3 Code ${T3_VERSION}）已安装，${isRunning() ? "运行中" : "未运行"}。`);
   console.log(`启动：open "${INSTALL_DIR}"`);
+  const signer = signerOf(INSTALL_DIR);
+  console.log(`签名：${signer ? `证书“${signer.name}”` : "本机临时签名"}`);
   console.log(isolated ? `独立数据：${PROFILE_DIR}（端口 ${ISOLATED_PORT}，可与官方版同时运行）` : "数据：与官方版共用 ~/.t3，两者不能同时运行");
 }
 
 function install(source = DEFAULT_SOURCE, isolated = false) {
   if (fs.existsSync(INSTALL_DIR)) return status();
-  withBuild(source, isolated, (app) => fs.renameSync(app, INSTALL_DIR));
+  const name = process.env.T3X_SIGN_IDENTITY?.trim();
+  withBuild(source, isolated, name ? { name, id: name } : null, (app) => fs.renameSync(app, INSTALL_DIR));
   status();
 }
 
 /** 在 ~/Applications 下的临时目录里做好打过补丁、重新签名的 app，交给 place 放到位；临时目录最后删掉。 */
-function withBuild(source, isolated, place) {
+function withBuild(source, isolated, signer, place, signTimeout) {
   const from = path.resolve(source);
   assert.equal(plist(from, "CFBundleShortVersionString"), T3_VERSION, `需要官方 T3 Code ${T3_VERSION}`);
   fs.mkdirSync(APPS_DIR, { recursive: true });
@@ -163,8 +207,7 @@ function withBuild(source, isolated, place) {
     });
     setExecutableUuid(path.join(app, "Contents", "MacOS", plist(app, "CFBundleExecutable")));
     console.log("本机重新签名…");
-    execFileSync("codesign", ["--force", "--deep", "--sign", "-", app], { stdio: "pipe" });
-    execFileSync("codesign", ["--verify", "--deep", "--strict", app], { stdio: "pipe" });
+    sign(app, signer, signTimeout);
     place(app);
   } finally {
     fs.rmSync(staging, { recursive: true, force: true });
@@ -255,9 +298,17 @@ async function update(work, { official = DEFAULT_SOURCE, open = reopen, exitTime
     `不是自动更新的下载目录：${work}`,
   );
   assert(isOurs(), `无法确认是本工具安装的应用：${INSTALL_DIR}`);
+  const accessibility = accessibilityTrusted(); // 要在 app 退出前查
+  const signer = signerOf(INSTALL_DIR);
+  if (signer) {
+    // 趁 app 还开着先试签一个小文件：证书没了、过期了就到此为止，要点允许使用钥匙串的也在这时候弹，不会让 app 退出后干等
+    const probe = path.join(work, "sign-probe");
+    fs.copyFileSync("/usr/bin/true", probe);
+    sign(probe, signer);
+  }
   // 报到：主进程等到它才退出 app。之后只剩等 app 退出，出什么错都会写结果、重新打开 app
   fs.writeFileSync(path.join(work, "ready"), "");
-  const result = { version: require("./package.json").version, t3Version: T3_VERSION };
+  const result = { version: require("./package.json").version, t3Version: T3_VERSION, accessibility };
   let keepWork = false;
   try {
     // T3 退出前要等后台关完，卡住时它自己会强制退出
@@ -271,7 +322,7 @@ async function update(work, { official = DEFAULT_SOURCE, open = reopen, exitTime
     }
     // 新版做好了才换下旧的：做的时候还要用旧 app 里的程序（本进程 process.execPath）检查补丁语法，失败了旧的原样留着
     const previous = path.join(work, `${APP_NAME}.app`);
-    withBuild(source, isIsolated(), (app) => {
+    withBuild(source, isIsolated(), signer, (app) => {
       assert(!isRunning(), `${APP_NAME} 又被打开了，这次没有替换`); // 做新版的这一会儿里
       fs.renameSync(INSTALL_DIR, previous);
       try {
@@ -285,7 +336,7 @@ async function update(work, { official = DEFAULT_SOURCE, open = reopen, exitTime
         }
         throw error;
       }
-    });
+    }, 30_000); // 试签时只点了“允许”的，这里还会再问；T3 的更新重启标记只管 60 秒（见 host/update-main.cjs），要赶在那之前重新打开
     console.log(`已更新到 ${result.version}`);
     result.ok = true;
   } catch (error) {
@@ -312,7 +363,7 @@ async function update(work, { official = DEFAULT_SOURCE, open = reopen, exitTime
 }
 
 // 在命令行分派之前导出：lib/install-win.cjs、lib/linux.cjs 要用这里的 patchArchive
-module.exports = { APP_NAME, BUNDLE_ID, ISOLATED_PORT, patchArchive, patchesFor, replaceOfficial, unpackOfficial, update, uuidOffsets, setExecutableUuid };
+module.exports = { APP_NAME, BUNDLE_ID, ISOLATED_PORT, patchArchive, patchesFor, replaceOfficial, unpackOfficial, update, uuidOffsets, setExecutableUuid, sign, signerOf };
 
 if (require.main === module) {
   try {

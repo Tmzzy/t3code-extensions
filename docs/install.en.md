@@ -43,6 +43,25 @@ The installed app is `~/Applications/T3 Code Extensions.app`. Installation verif
 
 **Switching from T3 Code Enhancer**: quit Enhancer, run `node macos.cjs uninstall` in the old repository (threads are in `~/.t3` and are not affected), then run `node install.cjs install` here. The two can coexist; with shared data, only one can be open at a time.
 
+### Keeping system permissions after an update (macOS)
+
+By default the app gets an ad-hoc signature that changes with every install and update, so macOS doesn't recognize it as the same app: an Accessibility permission you gave earlier stops working, even though the entry is still there and still on in System Settings. The app tells you when an update lost the permission. In System Settings → Privacy & Security → Accessibility (Device Control and Data Access from macOS 27), remove T3 Code Extensions from the list, then add `~/Applications/T3 Code Extensions.app` again.
+
+To avoid doing this every time, sign with a code signing certificate from your own keychain:
+
+1. Open Keychain Access and choose Keychain Access → Certificate Assistant → Create a Certificate. Name it `T3X Signing` (or something else, and change the command below), set Identity Type to Self-Signed Root and Certificate Type to Code Signing, tick "Let me override defaults", and raise the validity period from 365 days, for example to 3650. Create one just for this app rather than using an Apple developer certificate you already have.
+2. Quit the app and reinstall with that certificate (with `--isolated` if you used it; uninstalling keeps your data):
+
+   ```sh
+   node install.cjs uninstall
+   T3X_SIGN_IDENTITY="T3X Signing" node install.cjs install
+   ```
+
+   macOS asks whether codesign may use this certificate's private key. With Always Allow, updates don't ask again, but other programs on this Mac can also sign with the certificate through codesign; Allow covers a single use, and one install asks many times. During an update it keeps asking after the app quits, and if that isn't done within 30 seconds the update is skipped and the previous version opens again (so an update started from another machine fails if nobody is at this one).
+3. Grant the permission once more as described above.
+
+Updates inside the app then keep using this certificate; there is nothing else to set. `node install.cjs status` shows which signature is in use. Updates look for this exact certificate, not another one with the same name. If it has expired or been deleted, or nobody allows access to the private key within 1 minute, the update isn't installed and you keep the version you had. To change certificates or go back to the ad-hoc signature, uninstall and reinstall (without `T3X_SIGN_IDENTITY` to go back). Keep the certificate's private key safe: anyone who has it can sign an app that macOS treats as T3 Code Extensions, with the permissions you gave it.
+
 ## Windows
 
 x64 only. You need the official T3 Code (Beta) 0.1.18 where the official installer puts it, `%LOCALAPPDATA%\Programs\t3code` (if it's elsewhere, pass that folder as the last argument to `install`). In PowerShell:

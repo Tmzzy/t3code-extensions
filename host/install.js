@@ -146,6 +146,8 @@ function readHandle(dir) {
       return new Uint8Array(await file.arrayBuffer());
     } catch (error) {
       if (error?.name === "NotFoundError" || error?.name === "TypeMismatchError") return undefined;
+      // 个人文件夹里点开头的文件夹（T3 的临时项目就在 ~/.t3/scratch）和系统文件夹，Chromium 不给读
+      if (error?.name === "SecurityError") throw new Error(L(`系统不允许从“${dir.name}”所在的位置读取文件。请把扩展文件夹挪到别处（比如“文稿”里）再添加，或打包成 zip 从“浏览”安装`, `Files can’t be read from where “${dir.name}” is. Move the extension folder elsewhere (for example, into Documents), or install it as a ZIP file from Browse.`));
       throw error;
     }
   }, { kind: "local", folder: dir.name, handle: dir });

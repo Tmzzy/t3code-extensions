@@ -277,7 +277,7 @@ function CommunityMarket({ ui, filterQuery = "", submitSeq = 0, submittedQuery =
               ? L("当前列表里没有匹配项，可以按回车或在 GitHub 上远程搜索。", "No matches in the loaded list. Press Enter or search GitHub remotely.")
               : q || activeQuery
                 ? L("试试换个关键词，或清空搜索查看全部。", "Try a different keyword, or clear the search to see all extensions.")
-                : L(`给 GitHub 仓库添加 ${GITHUB_TOPIC} 话题即可出现在这里。`, `Add the ${GITHUB_TOPIC} topic to a GitHub repository to list it here.`),
+                : L(`根目录有 plugin.json 的 GitHub 仓库，添加 ${GITHUB_TOPIC} 话题即可出现在这里。`, `To list a GitHub repository here, put plugin.json in its root folder and add the ${GITHUB_TOPIC} topic.`),
           },
           q || activeQuery
             ? [

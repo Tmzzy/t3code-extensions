@@ -4,7 +4,7 @@
 
 不需要向任何人提交，在自己的 GitHub 仓库里完成：
 
-1. `plugin.json` 和代码放在仓库根目录。社区列表里的“安装”按钮只装根目录的扩展。
+1. `plugin.json` 和代码放在仓库根目录。社区列表只列默认分支根目录有 `plugin.json` 的仓库，“安装”按钮也只装根目录的扩展。
 2. 给仓库加话题 `t3code-extension`，GitHub 建好索引后就能搜到（默认列表只显示 star 最多的 30 个）。
 3. 发新版本：改 `plugin.json` 的 `version`，打 tag 并发一个 Release。
 

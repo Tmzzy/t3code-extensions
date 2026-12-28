@@ -312,6 +312,11 @@ const t3xServerMain = (() => {
     electron.ipcMain.handle("t3x:out:read", guard((id, rel) => readOutput(out, id, rel)));
     electron.ipcMain.handle("t3x:server:call", guard((id, name, data) => call(dir, id, name, data)));
     electron.ipcMain.handle("t3x:clipboard:write", guard((text) => writeClipboard(electron.clipboard, text)));
+    // 选了 Chromium 不让网页碰的文件夹（下载、桌面、个人文件夹、~/.xxx）时要有人回话，不然选择框永远没有结果，页面一直等着。
+    // 主窗口里放行：是用户自己在“添加本地扩展”里选的。~/.ssh、~/.t3 这类放行了也只给列出名字，读文件照样被拒（见 install.js 的 readHandle）。
+    electron.app.on("session-created", (session) =>
+      session.on("file-system-access-restricted", (_event, { webContents, frame }, reply) => reply(webContents && trusted({ sender: webContents, senderFrame: frame }) ? "allow" : "deny")),
+    );
   }
 
   return { serverDir, sync, status, outputRoot, outputDir, readOutput, call, writeClipboard, trusted, distrust, guard, install };

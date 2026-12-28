@@ -654,7 +654,47 @@ test("社区卡片：从仓库的 plugin.json 取各语言简介（模拟网络�
   await ctx.repoMeta({ owner: "ow", repo: "PETS" });
   assert.equal(urls.length, 1, "同一个仓库只读一次");
   assert.equal(await ctx.repoMeta({ owner: "ow", repo: "broken" }), null);
-  assert.equal(await ctx.repoMeta({ owner: "ow", repo: "missing" }), null);
+  assert.equal(await ctx.repoMeta({ owner: "ow", repo: "missing" }), false);
+});
+
+test("添加本地扩展：系统不给读的文件夹说清楚怎么办，没有 plugin.json 的照旧提示", async () => {
+  const src = ["pure.js", "install.js"].map((f) => fs.readFileSync(path.join(__dirname, "..", "host", f), "utf8").split("// @node-only")[0]).join("\n");
+  const fails = (name) => ({ name: "ext", getFileHandle: async () => { throw Object.assign(new Error("An attempt was made to break through the security policy"), { name }); } });
+  const window = {};
+  const ctx = vm.createContext({ window, TextDecoder, TextEncoder, URL, Date, crypto, console });
+  vm.runInContext(`${src}\nthis.pickLocalFolder = pickLocalFolder;`, ctx);
+  const pick = (dir) => ((window.showDirectoryPicker = async () => dir), ctx.pickLocalFolder());
+  await assert.rejects(pick(fails("SecurityError")), /(“ext”[\s\S]*zip)/i);
+  await assert.rejects(pick(fails("NotFoundError")), /plugin\.json/);
+  window.showDirectoryPicker = async () => { throw Object.assign(new Error("The user aborted a request."), { name: "AbortError" }); };
+  assert.equal(await ctx.pickLocalFolder(), null, "取消就当没点过");
+});
+
+test("社区列表：根目录没有 plugin.json 的不列；读不到的、太慢的照常列（模拟网络）", async () => {
+  const src = ["pure.js", "install.js", "github.js"].map((f) => fs.readFileSync(path.join(__dirname, "..", "host", f), "utf8").split("// @node-only")[0]).join("\n");
+  const resp = (status, body) => ({
+    ok: status < 400, status, url: "", headers: new Headers(),
+    body: new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(JSON.stringify(body))); c.close(); } }),
+  });
+  const names = ["good", "gone", "limited", "offline", "slow"];
+  let added = false;
+  const fetch = async (u) => {
+    const url = String(u);
+    if (url.includes("/search/repositories")) return resp(200, { items: names.map((name, i) => ({ id: i + 1, owner: { login: "ow" }, name })) });
+    if (url.includes("/ow/good/") || (added && url.includes("/ow/gone/"))) return resp(200, { description: "x" });
+    if (url.includes("/ow/limited/")) return resp(429, {});
+    if (url.includes("/ow/offline/")) throw new TypeError("fetch failed");
+    if (url.includes("/ow/slow/")) return new Promise(() => {});
+    return resp(404, {});
+  };
+  const waits = [];
+  const ctx = vm.createContext({ fetch, Headers, ReadableStream, TextDecoder, TextEncoder, URL, Date, crypto, console, setTimeout: (run, ms) => (waits.push(ms), setTimeout(run, 50)) });
+  vm.runInContext(`${src}\nthis.searchGithub = searchGithub; this.clearSearch = () => searchCache.clear();`, ctx);
+  assert.deepEqual([...(await ctx.searchGithub(""))].map((r) => r.repo), ["good", "limited", "offline", "slow"]);
+  assert(waits.length && waits.every((ms) => ms <= 3000), "网络卡住时列表也要出来");
+  added = true;
+  ctx.clearSearch(); // 缓存过期，或在哪一页点了刷新
+  assert.deepEqual([...(await ctx.searchGithub(""))].map((r) => r.repo), ["good", "gone", "limited", "offline", "slow"], "作者补上以后要能出现");
 });
 
 test("GitHub 来源：ref 限制、仓库 ID、限流提示（模拟网络）", async () => {

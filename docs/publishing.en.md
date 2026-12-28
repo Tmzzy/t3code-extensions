@@ -4,7 +4,7 @@
 
 There's nothing to submit to anyone; do it all in your own GitHub repository:
 
-1. Put `plugin.json` and the code at the repository root. The Install button in the community list only installs extensions at the root.
+1. Put `plugin.json` and the code at the repository root. The community list only shows repositories with `plugin.json` at the root of the default branch, and its Install button only installs that extension.
 2. Add the `t3code-extension` topic to the repository. Once GitHub indexes it, it shows up in search (the default list shows only the 30 with the most stars).
 3. To release a new version, bump `version` in `plugin.json`, tag it and publish a release.
 

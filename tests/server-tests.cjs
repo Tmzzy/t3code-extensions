@@ -29,6 +29,33 @@ module.exports = (test) => {
     assert.throws(() => pure.t3xCheckManifest({ ...ok, entries: { web: "x.mjs", server: "x.mjs" } }, { "x.mjs": "" }), /两次/);
   });
 
+  test("选了系统不让网页碰的文件夹：一定有回话（不然选择框永远没有结果），只放行 T3 主窗口", () => {
+    const before = process.env.T3X_SERVER_DIR;
+    const app = {};
+    try {
+      serverMain.install({ app: { isPackaged: true, on: (name, fn) => (app[name] = fn) }, ipcMain: { handle() {} }, clipboard: {} });
+    } finally {
+      if (before === undefined) delete process.env.T3X_SERVER_DIR;
+      else process.env.T3X_SERVER_DIR = before;
+    }
+    const session = {};
+    app["session-created"]({ on: (name, fn) => (session[name] = fn) });
+    const ask = (details) => {
+      const said = [];
+      session["file-system-access-restricted"]({}, { origin: "t3code://app", isDirectory: true, path: "/Users/u/Downloads", ...details }, (action) => said.push(action));
+      return said;
+    };
+    const mainFrame = {};
+    const page = (type) => ({ mainFrame, getType: () => type });
+    const popup = page("window");
+    serverMain.distrust(popup);
+    assert.deepEqual(ask({ webContents: page("window"), frame: mainFrame }), ["allow"]);
+    assert.deepEqual(ask({ webContents: page("window"), frame: {} }), ["deny"], "窗口里嵌的网页");
+    assert.deepEqual(ask({ webContents: page("webview"), frame: mainFrame }), ["deny"], "内置浏览器");
+    assert.deepEqual(ask({ webContents: popup, frame: mainFrame }), ["deny"], "菜单栏小窗");
+    assert.deepEqual(ask({ webContents: null, frame: null }), ["deny"]);
+  });
+
   test("主进程落盘：校验输入、按内容命名、清理旧版本、卸载删数据", () => {
     assert.equal(serverMain.serverDir({}, "/Users/u", false), path.join("/Users/u", ".t3", "userdata", "t3x-server"));
     assert.equal(serverMain.serverDir({}, "/Users/u", true), path.join("/Users/u", ".t3", "dev", "t3x-server"));

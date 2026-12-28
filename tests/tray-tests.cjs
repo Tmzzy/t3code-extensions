@@ -270,7 +270,7 @@ module.exports = (test) => {
     assert(invoked.includes("t3x:tray:set") && invoked.includes("t3x:agent:replies"));
     assert.deepEqual(invoked.filter((ch) => !handled.includes(ch)), []);
     assert.equal(new Set(handled).size, handled.length, "同一个通道登记了两次");
-    assert.deepEqual(intercepted, ["web-contents-created", "web-contents-created"], "要在窗口创建时接管 T3 推的更新状态、包上 window.open 规则");
+    assert.deepEqual(intercepted, ["session-created", "web-contents-created", "web-contents-created"], "要给选文件夹的框回话、在窗口创建时接管 T3 推的更新状态、包上 window.open 规则");
     assert.deepEqual(switches, process.platform === "win32" ? ["wm-window-animations-disabled"] : [], "Windows 上关掉透明小窗的显示动画");
     // T3 自己注册更新通道时（之后才注册）换成宿主的，但 T3 的处理先跑：沿用它的主窗口校验和参数校验；别的通道照旧
     const t3Calls = [];

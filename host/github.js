@@ -27,6 +27,7 @@ const githubJson = async (path) => JSON.parse(await githubFetch(path));
 
 const searchCache = new Map(); // 关键词 -> { at, items: Promise }
 const SEARCH_TTL = 5 * 60 * 1000;
+const META_WAIT = 3000; // 列表最多为 plugin.json 等这么久
 
 /** 搜带 t3code-extension 话题的仓库，按 star 排序（只取前 30 个）；同一关键词 5 分钟内复用结果，进行中的请求也复用。 */
 function searchGithub(query) {
@@ -44,7 +45,7 @@ function searchGithub(query) {
 async function loadSearch(q) {
   const res = await githubJson(`/search/repositories?q=${encodeURIComponent(`topic:${GITHUB_TOPIC} ${q}`.trim())}&sort=stars&order=desc&per_page=30`);
   const str = (v, max) => (typeof v === "string" ? v.slice(0, max) : "");
-  return (Array.isArray(res?.items) ? res.items : [])
+  const found = (Array.isArray(res?.items) ? res.items : [])
     .map((r) => ({
       id: Number.isSafeInteger(r?.id) ? r.id : null,
       owner: str(r?.owner?.login, 40),
@@ -55,11 +56,14 @@ async function loadSearch(q) {
       updated: str(r?.pushed_at, 40),
     }))
     .filter((r) => t3xParseGithub(`https://github.com/${r.owner}/${r.repo}`));
+  // 根目录没有 plugin.json 的点了也装不上，不列。读不到的、太慢的照常列：不能因为网络不好就少几个。
+  const metas = await Promise.all(found.map((r) => Promise.race([repoMeta(r), new Promise((resolve) => setTimeout(resolve, META_WAIT))])));
+  return found.filter((_, i) => metas[i] !== false);
 }
 
-const repoMetaCache = new Map(); // "owner/repo" -> Promise<{ description, locales } | null>
+const repoMetaCache = new Map(); // "owner/repo" -> Promise<{ description, locales } | null | false>
 
-/** 社区卡片的简介跟着界面语言：读仓库默认分支的 plugin.json（每个仓库读一次），读不到返回 null，卡片退回 GitHub 的仓库简介。 */
+/** 社区卡片的简介跟着界面语言：读仓库默认分支的 plugin.json（读到了就不再读），读不到返回 null，卡片退回 GitHub 的仓库简介；确定没有这个文件返回 false。 */
 function repoMeta({ owner, repo }) {
   const key = `${owner}/${repo}`.toLowerCase();
   if (!repoMetaCache.has(key)) {
@@ -67,7 +71,10 @@ function repoMeta({ owner, repo }) {
     const meta = fetchBytes(t3xRawUrl({ owner, repo }, "HEAD", "plugin.json"), LIMITS.index)
       .then((bytes) => JSON.parse(new TextDecoder().decode(bytes)))
       .then((m) => ({ ...pick(m), locales: { zh: pick(m?.locales?.zh), en: pick(m?.locales?.en) } }))
-      .catch(() => null);
+      .catch((error) => {
+        repoMetaCache.delete(key); // 没读到的不记住：作者可能马上补上，网络也会恢复
+        return error.status === 404 ? false : null;
+      });
     repoMetaCache.set(key, meta);
   }
   return repoMetaCache.get(key);
